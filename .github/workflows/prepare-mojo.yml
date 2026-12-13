@@ -1,59 +1,66 @@
-name: Prepare MojoLauncher Android build
+name: Build MojoLauncher TikTok stream APK
 on:
   push:
     paths:
       - ".github/workflows/prepare-mojo.yml"
       - "MojoLauncher-3_openjdk.zip"
+      - "scripts/patch_mojo_stream.py"
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  prepare:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Extract project archive
+      - name: Extract original MojoLauncher source
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
           mkdir -p source
           unzip -q MojoLauncher-3_openjdk.zip -d source
-          echo "Files: $(find source -type f | wc -l)" | tee build-report.txt
-          find source -maxdepth 5 -type f \( -name gradlew -o -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts -o -name AndroidManifest.xml \) | sort | tee -a build-report.txt
+          echo "Original source extracted." | tee build-report.txt
+      - name: Apply TikTok stream integration
+        run: |
+          PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs dirname)"
+          cp scripts/patch_mojo_stream.py "$PROJECT_DIR/patch_mojo_stream.py"
+          cd "$PROJECT_DIR"
+          python3 patch_mojo_stream.py
+          echo "TikTok RTMP stream integration patch applied." | tee -a "$GITHUB_WORKSPACE/build-report.txt"
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Locate and build Android app
+      - name: Build Full Debug APK
         id: build
         continue-on-error: true
         run: |
-          WRAPPER=$(find source -type f -name gradlew -print -quit)
-          if [ -z "$WRAPPER" ]; then
-            echo "No Gradle wrapper found." | tee -a build-report.txt
-            exit 2
-          fi
-          PROJECT_DIR=$(dirname "$WRAPPER")
-          echo "Project directory: $PROJECT_DIR" | tee -a build-report.txt
-          chmod +x "$WRAPPER"
+          set -o pipefail
+          PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs dirname)"
           cd "$PROJECT_DIR"
-          ./gradlew --no-daemon tasks --all | tee -a "$GITHUB_WORKSPACE/build-report.txt"
-          ./gradlew --no-daemon assembleDebug | tee -a "$GITHUB_WORKSPACE/build-report.txt"
-      - name: Package source and build outputs
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app_mojo:assembleFullDebug 2>&1 | tee "$GITHUB_WORKSPACE/build-report.txt"
+      - name: Verify APK output
+        if: always()
+        run: |
+          find source -type f -path '*/build/outputs/apk/*' -name '*.apk' -print | tee apk-files.txt
+          if [ ! -s apk-files.txt ]; then
+            echo "No APK was produced. Check build-report.txt." | tee -a build-report.txt
+          fi
+      - name: Package modified source
         if: always()
         run: |
           cd source
-          zip -qr "$GITHUB_WORKSPACE/mojo-expanded-source.zip" .
-          cd "$GITHUB_WORKSPACE"
-          find source -type f -path '*/build/outputs/apk/*' -name '*.apk' -exec cp --parents {} . \; || true
-      - name: Upload source and reports
+          zip -qr "$GITHUB_WORKSPACE/mojo-tiktok-source.zip" .
+      - name: Upload APK, modified source and build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mojo-source-and-build-report
+          name: mojo-tiktok-build
           path: |
-            mojo-expanded-source.zip
-            build-report.txt
             source/**/build/outputs/apk/**/*.apk
+            mojo-tiktok-source.zip
+            build-report.txt
+            apk-files.txt
           if-no-files-found: warn
