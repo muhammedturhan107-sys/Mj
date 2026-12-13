@@ -1,0 +1,59 @@
+name: Prepare MojoLauncher Android build
+on:
+  push:
+    paths:
+      - ".github/workflows/prepare-mojo.yml"
+      - "MojoLauncher-3_openjdk.zip"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract project archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip
+          mkdir -p source
+          unzip -q MojoLauncher-3_openjdk.zip -d source
+          echo "Files: $(find source -type f | wc -l)" | tee build-report.txt
+          find source -maxdepth 5 -type f \( -name gradlew -o -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts -o -name AndroidManifest.xml \) | sort | tee -a build-report.txt
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Locate and build Android app
+        id: build
+        continue-on-error: true
+        run: |
+          WRAPPER=$(find source -type f -name gradlew -print -quit)
+          if [ -z "$WRAPPER" ]; then
+            echo "No Gradle wrapper found." | tee -a build-report.txt
+            exit 2
+          fi
+          PROJECT_DIR=$(dirname "$WRAPPER")
+          echo "Project directory: $PROJECT_DIR" | tee -a build-report.txt
+          chmod +x "$WRAPPER"
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon tasks --all | tee -a "$GITHUB_WORKSPACE/build-report.txt"
+          ./gradlew --no-daemon assembleDebug | tee -a "$GITHUB_WORKSPACE/build-report.txt"
+      - name: Package source and build outputs
+        if: always()
+        run: |
+          cd source
+          zip -qr "$GITHUB_WORKSPACE/mojo-expanded-source.zip" .
+          cd "$GITHUB_WORKSPACE"
+          find source -type f -path '*/build/outputs/apk/*' -name '*.apk' -exec cp --parents {} . \; || true
+      - name: Upload source and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mojo-source-and-build-report
+          path: |
+            mojo-expanded-source.zip
+            build-report.txt
+            source/**/build/outputs/apk/**/*.apk
+          if-no-files-found: warn
