@@ -20,6 +20,14 @@ jobs:
           mkdir -p source
           unzip -q MojoLauncher-3_openjdk.zip -d source
           echo "Original source extracted." | tee build-report.txt
+      - name: Restore Git submodules omitted from source ZIP
+        run: |
+          PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs dirname)"
+          cd "$PROJECT_DIR"
+          git clone --depth 1 https://github.com/MojoLauncher/glfw glfw
+          git clone --depth 1 https://github.com/MojoLauncher/mojoexec mojoexec
+          git clone --depth 1 https://github.com/MojoLauncher/MojoSDL sdl
+          git clone --depth 1 https://github.com/MojoLauncher/NoBlocklist NoBlocklist
       - name: Apply TikTok stream integration
         run: |
           PROJECT_DIR="$(find source -type f -name gradlew -print -quit | xargs dirname)"
